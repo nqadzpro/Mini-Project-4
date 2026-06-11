@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+</head>
+<style>
+    #seatContainer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    }
+    .row {
+        display: flex;
+        gap: 10px;
+    }
+    .seat {
+        width: 40px;
+        height: 40px;
+        border: none;
+        cursor: pointer;
+        color: white;
+        font-weight: bold;
+    }
+    .empty {
+        background-color: green;
+    }
+    .sold {
+        background-color: red;
+    }
+    .vip {
+        background-color: gold;
+        color: black;
+    }
+    .selected {
+    background-color: orange;
+    }
+    .couple {
+    background-color: purple;
+    color: white;
+}
+</style>
+<body>
+    <div id="seatContainer"></div>
+    <div id="cartInfo"></div>
+    <h3>Tổng tiền:
+    <span id="totalPrice">0</span> VNĐ
+    </h3>
+    <button id="autoPick">Chọn nhanh</button>
+    <button id="checkout">Thanh Toán</button>
+    <h2>Doanh thu</h2>
+    <button id="room1">Phòng 1</button>
+    <button id="room2">Phòng 2</button>
+    <button id="room3">Phòng 3</button>
+    <h2>Danh sách phim</h2>
+    <input type="text" id="searchMovie" placeholder="Tìm tên phim...">
+    <button onclick="searchMovie()">Tìm kiếm</button>
+    <button onclick="sortByPrice()">Sắp xếp giá</button>
+    <button onclick="sortByRevenue()">Sắp xếp doanh thu</button>
+    <div id="movieList"></div>
+    <h3 id="roomInfo"></h3>
+    <canvas id="revenueChart"></canvas>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script type="module">
+        import {
+            formatCurrency,
+            calculateSeatPrice
+        } from "./mathUtils.js";
+        let currentRoomIndex = 0;
+        const customers = [
+        {
+            id: 1,
+            name: "Nguyễn Văn A",
+            referrals: [2, 3]
+        },
+        {
+            id: 2,
+            name: "Trần Văn B",
+            referrals: [4]
+        },
+        {
+            id: 3,
+            name: "Lê Văn C",
+            referrals: []
+        },
+        {
+            id: 4,
+            name: "Phạm Văn D",
+            referrals: []
+        }
+    ];
+        //function loadData() {
+            //const savedRevenue = localStorage.getItem("revenueHistory");
+            //revenueHistory = savedRevenue ? JSON.parse(savedRevenue) : [];
+            //const savedTransactions =
+            //localStorage.getItem("transactionHistory");
+            //transactionHistory = savedTransactions ? JSON.parse(savedTransactions) : [];
+            //const savedRooms = localStorage.getItem("cinemaRooms");
+            //if(savedRooms) {
+                //cinemaRooms = JSON.parse(savedRooms);
+            //}
+        //}
+        document
+            .getElementById("room1")
+            .addEventListener("click", () => roomSwap(0));
+
+        document
+            .getElementById("room2")
+            .addEventListener("click", () => roomSwap(1));
+
+        document
+            .getElementById("room3")
+            .addEventListener("click", () => roomSwap(2));
+        const seatContainer = document.getElementById("seatContainer");
+        let selectedSeats = [];
+        function renderSeats() {
+            let html = "";
+            const seatMap = getCurrentRoom().seatMap;
+            for (let i=0; i<seatMap.length; i++) {
+                html += '<div class="row">';
+                for (let j=0; j<seatMap[i].length;j++) {
+                    const seat = seatMap[i][j];
+                    const seatId = `${i}-${j}`;
+                    let className = "";
+                    if (selectedSeats.includes(seatId)) {
+                        className = "selected";
+                    }
+                    else if (seat === 0) {
+                        className = "empty";
+                    }
+                    else if (seat === 1) {
+                        className = "sold";
+                    }
+                    else if (seat === 2) {
+                        className = "vip";
+                    }
+                    else if (seat === 3) {
+                        className = "couple";
+                    }
+                    html += `
+                        <button
+                            class="seat ${className}"
+                            data-row="${i}"
+                            data-col="${j}"
+                        >
+                            ${String.fromCharCode(65+i)}${j + 1}
+                        </button>
+                    `;
+                }
+                html += "</div>";
+            }
+            seatContainer.innerHTML = html;
+        }
+        function toggleSeatSelection(row, col) {
+             const seatId = `${row}-${col}`;
+                    const index = selectedSeats.indexOf(seatId);
+                    if (index === -1) {
+                        selectedSeats.push(seatId);
+                    } else {
+                        selectedSeats.splice(index, 1);
+                    }
+        }
+        function attachEvents() {
+            const seats = document.querySelectorAll(".seat");
+            seats.forEach(button => {
+                button.addEventListener("click", () => {
+                    const row = Number(button.dataset.row);
+                    const col = Number(button.dataset.col);
+                    const room = bookingSystem.rooms[currentRoomIndex];
+                    if (room.isSold(row, col)) {
+                        alert("Ghế đã được đặt");
+                        return;
+                    }
+                    toggleSeatSelection(row, col);
+                    refreshUI();
+                });
+            });
+            
+        }
+        document.getElementById("checkout").addEventListener("click", checkout);
+        function checkout() {
+            try{
+                validateCheckout();
+                const total = calculateTotal();
+                let currentMovieId = 1;
+                selectedSeats.forEach(seatId => {
+                    const [row, col] = seatId.split("-").map(Number);
+                    const success = bookingSystem.bookTicket(currentRoomIndex + 1, currentMovieId, row, col);
+                    if (!success) {
+                        throw new Error("Đặt ghế thất bại");
+                    }
+                });
+                clearSelection();
+                refreshUI();
+                alert(`Thanh toán thành công: ${total}`);
+            } catch (error) {
+                alert(error.message);
+            }
+        }
+        document.getElementById("autoPick").addEventListener("click", autoPick);
+        function autoPick() {
+            const N = Number(prompt("Nhập số ghế cần tìm: "));
+            if (N<=0 || !Number.isFinite(N)) {
+                alert("Số ghế nhập không hợp lệ!");
+                return;
+            }
+            const result = getCurrentRoom().findSeats(N);
+            if (!result) {
+                alert("Không tìm thấy đủ ghế liền nhau!");
+                return;
+            }
+            selectSeats(result);
+            refreshUI();
+        }
+        const ctx = document.getElementById("revenueChart").getContext("2d");
+        const revenueChart = new Chart(ctx, {
+            type: "bar",
+            data: {
+                labels: [],
+                datasets: [{
+                    label: "Doanh thu",
+                    data: []
+                }]
+            }
+        });
+        //
+        function calculateTotal() {
+            return selectedSeats.reduce((sum, seatId) => {
+                const [row, col] = seatId.split("-");
+                return sum + calculateSeatPrice(getCurrentRoom().getSeat(row, col));
+            }, 0);
+        }
+        function renderTotal() {
+            document.getElementById("totalPrice").textContent = formatCurrency(calculateTotal());
+        }
+        function calculateCartSummary() {
+            let normal = 0;
+            let vip = 0;
+            let couple = 0;
+            selectedSeats.forEach(seatId => {
+                const [row, col] = seatId.split("-");
+                const seatType = getCurrentRoom().getSeat(row, col);
+                switch (seatType) {
+                    case 0:
+                        normal++;
+                        break;
+                    case 2:
+                        vip++;
+                        break;
+                    case 3:
+                        couple++;
+                        break;
+                }
+            });
+            return {
+                normal,
+                vip,
+                couple
+            };
+        }
+        function renderCartInfo() {
+            const summary = calculateCartSummary();
+            document.getElementById("cartInfo").innerHTML = `
+                <p>Ghế Thường: ${summary.normal}</p>
+                <p>Ghế VIP: ${summary.vip}</p>
+                <p>Ghế Couple: ${summary.couple}</p>
+            `;
+        }
+        function refreshUI() {
+            renderRoomInfo();
+            renderSeats();
+            attachEvents();
+            renderTotal();
+            renderCartInfo();
+        }
+        function validateCheckout() {
+            if(selectedSeats.length === 0) {
+                throw new Error("Vui lòng chọn ít nhất một ghế");
+            }
+        }
+        function containsVipSeat() {
+            return selectedSeats.some(seatId => {
+                const [row, col] = seatId.split("-");
+                return getCurrentRoom().getSeat(row, col) === 2;
+            })
+        }
+        function verifyAdmin() {
+            const pass = prompt("Nhập mã Admin");
+            return pass === "123456";
+        }
+        function clearSelection() {
+            selectedSeats = [];
+        }
+        function selectSeats(seats) {
+            selectedSeats = [];
+            seats.forEach(seat => {
+                selectedSeats.push(`${seat.row}-${seat.col}`);
+            });
+        }
+        function getCurrentRoom() {
+            return bookingSystem.rooms[currentRoomIndex];
+        }
+        function roomSwap(roomIndex) {
+            if (roomIndex < 0 || roomIndex >= bookingSystem.rooms.length) {
+                alert("Phòng không tồn tại");
+                return;
+            }
+            currentRoomIndex = roomIndex;
+            clearSelection();
+            refreshUI();
+        }
+        function renderRoomInfo() {
+            document.getElementById("roomInfo").textContent =`Phòng ${currentRoomIndex + 1}`;
+        }
+        function renderMovies (movieArray = movies) {
+            const movieList = document.getElementById("movieList");
+            let html = "";
+            movieArray.forEach(movie => {
+                html += `
+                <div>
+                    <strong>${movie.title}</strong>
+                    <br>
+                    Giá vé:
+                    ${movie.basePrice.toLocaleString("vi-VN")}VNĐ
+                    <br>
+                    Doanh thu:
+                    ${movie.revenue.toLocaleString("vi-VN")}VNĐ
+                </div>
+                <hr>
+                `;
+            });
+            movieList.innerHTML = html;
+        }
+        function searchMovie() {
+            const keyword = document.getElementById("searchMovie").value.toLowerCase();
+            const result = movies.filter(movie => 
+                movie.title.toLowerCase().includes(keyword)
+            );
+            renderMovies(result);
+        }
+        function sortByPrice() {
+            movies.sort((a, b) => {
+                return a.basePrice - b.basePrice;
+            });
+            renderMovies();
+        }
+        function sortByRevenue() {
+            movies.sort((a, b) => {
+                return a.revenue - b.revenue
+            });
+            renderMovies();
+        }
+        function findCustomer(id) {
+            return customers.find(customer => customer.id === id);
+        }
+        function calculateReward(customersId, reward = 10, visited = new Set()) {
+            if (visited.has(customersId)) {
+                return 0;
+            }
+            visited.add(customersId);
+            const customer = findCustomer(customersId);
+            if (!customer || customer.referrals.length === 0) {
+                return 0;
+            }
+            let total = 0;
+            for (const childId of customer.referrals) {
+                total += reward;
+                total += calculateReward(childId, reward/2, visited);
+            }
+            return total;
+        }
+        //
+        class Movie {
+            #basePrice;
+            constructor (id = 0, title = "chưa có tên", basePrice = 0, revenue = 0) {
+                this.id = id;
+                this.title = title;
+                this.basePrice = basePrice;
+                this.revenue = revenue;
+            }
+            set basePrice(value) {
+                if (value<0) {
+                    throw new Error ("Giá vé không được âm");
+                }
+                this.#basePrice = value;
+            }
+            get basePrice() {
+                return this.#basePrice;
+            }
+        }
+        class Room {
+            #seatMap;
+            constructor (roomId = 0, seatMap = []) {
+                this.roomId = roomId;
+                this.#seatMap = seatMap;
+            }
+            getSeat(row, col) {
+                return this.#seatMap[row][col];
+            }
+            isSold(row, col) {
+                return this.#seatMap[row][col] === 1;
+            }
+            bookSeat(row, col) {
+                if (this.isSold(row, col)) {
+                    return false;
+                }
+                this.#seatMap[row][col] = 1;
+                return true;
+            }
+            get seatMap() {
+                return this.#seatMap;
+            }
+            findSeats(n) {
+                for (let row = 0; row < this.#seatMap.length; row++) {
+                    let temp = [];
+                    for (let col = 0; col < this.#seatMap[row].length; col++) {
+                        if (this.#seatMap[row][col] !== 1) {
+                            temp.push({row, col});
+                            if (temp.length === n) {
+                                return temp;
+                            }
+                        } else {
+                            temp = [];
+                        }
+                    }
+                }
+                return null;
+            }
+        }
+        class BookingSystem {
+            constructor(rooms = [], movies = []) {
+                this.rooms = rooms;
+                this.movies = movies;
+                this.transactionHistory = [];
+            }
+            bookTicket(roomId, movieId, row, col) {
+                const room = this.rooms.find(room => room.roomId === roomId);
+                const movie = this.movies.find(movie => movie.id === movieId);
+                if (!movie || !room) {
+                    return false;
+                } 
+                const success = room.bookSeat(row, col);
+                if (!success) {
+                    return false;
+                }
+                const ticKet = new Ticket(roomId, movieId, row, col, movie.basePrice)
+                this.transactionHistory.push(ticKet);
+                return true; 
+            }
+            getDailyReport() {
+                const totalRevenue = this.transactionHistory.reduce((total, ticKet) => total + ticKet.price, 0);
+                return {
+                    totalTickets: this.transactionHistory.length,
+                    totalRevenue
+                };
+            }
+        }
+        class Ticket {
+            constructor(roomId, movieId, row, col, price) {
+                this.roomId = roomId;
+                this.movieId = movieId;
+                this.row = row;
+                this.col = col;
+                this.price = price;
+                this.createdAt = new Date();
+            }
+        }
+        const movies = [
+            new Movie(1, "Avengers: Endgame", 80000, 1200000),
+            new Movie(2, "Spider-Man: No Way Home", 90000, 950000),
+            new Movie(3, "John Wick 4", 100000, 2100000),
+            new Movie(4, "Avatar 2", 120000, 3000000)
+        ];
+        const rooms = [
+            new Room(
+                1,
+                [
+                    [0, 0, 0, 2, 2, 3, 1, 0],
+                    [0, 1, 0, 2, 2, 3, 0, 0],
+                    [0, 0, 0, 0, 3, 1, 0, 0],
+                    [2, 2, 3, 0, 1, 0, 0, 0],
+                    [0, 0, 1, 0, 0, 0, 2, 2]
+                ]
+            ),
+            new Room(
+                2,
+                [
+                    [0, 0, 1, 0, 2, 2, 0, 0],
+                    [0, 0, 0, 2, 2, 3, 0, 0],
+                    [1, 0, 0, 0, 3, 0, 0, 0],
+                    [2, 2, 3, 0, 0, 0, 0, 0],
+                    [0, 0, 1, 0, 0, 0, 2, 2]
+                ]
+            ),
+            new Room(
+                3,
+                [
+                    [0, 0, 0, 2, 2, 3, 1, 0],
+                    [1, 1, 0, 2, 2, 3, 0, 0],
+                    [0, 0, 0, 0, 3, 1, 0, 0],
+                    [2, 2, 3, 0, 1, 0, 0, 0],
+                    [0, 0, 1, 0, 0, 0, 2, 2]
+                ]
+            )
+        ];
+        const bookingSystem = new BookingSystem (rooms, movies);
+        //loadData();
+        refreshUI();
+        renderMovies();
+        console.log(calculateReward(1));
+    </script>
+</body>
+</html>
